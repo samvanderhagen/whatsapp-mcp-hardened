@@ -45,8 +45,13 @@ build_upstream() {
   local src="$REPO/upstream"
   [[ -d "$src/.git" ]] || git clone -q "$whatsapp_mcp_repo" "$src"
   git -C "$src" fetch -q origin
-  git -C "$src" checkout -q "$whatsapp_mcp_commit"
+  git -C "$src" checkout -q -f "$whatsapp_mcp_commit"
   [[ "$(git -C "$src" rev-parse HEAD)" == "$whatsapp_mcp_commit" ]] || { log "upstream pin mismatch"; exit 1; }
+  local dep
+  for dep in ${go_dep_overrides:-}; do
+    log "dependency override: $dep"
+    (cd "$src" && go get "$dep" && go mod tidy)
+  done
   log "building whatsapp-mcp @ ${whatsapp_mcp_commit:0:12}"
   (cd "$src" && CGO_ENABLED=1 go build -o "$DATA/bin/whatsapp-mcp.new" ./cmd/whatsapp-mcp)
   if [[ -f "$DATA/bin/whatsapp-mcp" ]]; then mv "$DATA/bin/whatsapp-mcp" "$DATA/bin/whatsapp-mcp.prev"; fi

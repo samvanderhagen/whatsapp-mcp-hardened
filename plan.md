@@ -161,3 +161,14 @@ Pushing, choosing a git remote, and merging are the owner's. No sudo anywhere.
 | S4 sandbox | pass | Loopback `127.0.0.1:8765`/`:8178`, `localhost`, `127.1` all blocked by default. `Read`/`Edit` deny rules block plain commands and the sandbox blocks obfuscated ones (deny-listed file reads as missing; outbox mounted read-only). **Absolute paths in permission rules need a `//` prefix** (`Read(//home/...)`); a single `/` is relative. `Write(...)` rules are ignored; `Edit(...)` covers all writes. |
 | S5 whisper | pass | whisper.cpp v1.9.6 (`96ec4d9823e9`) `whisper-server --host 127.0.0.1 --port 8178 --convert --inference-path /v1/audio/transcriptions` transcribed an Ogg/Opus sample sent as Sealjay sends it; `verbose_json` reply has `text`, `language`, `duration`, `segments`. ~12 s for an 11 s clip (includes first load). |
 Also confirmed live: `/mcp` without token 401, wrong `Host` 403, with token 200, bind only on `127.0.0.1:8765`.
+
+## Build notes (Step 3, 2026-12-11)
+- `install.sh setup` done: whisper-server unit active on `127.0.0.1:8178` and transcribing;
+  data dir and outbox `0700`, `secrets.env` and settings `0600`; whatsapp-mcp not started.
+- `govulncheck` on the pin found GO-2026-7051 (`golang.org/x/net` v0.62.0, IDNA CPU use,
+  reachable from media download). Owner chose to override the dependency at build time:
+  `go_dep_overrides` in `UPSTREAM` → `x/net` v0.64.0; rescan shows 0 called
+  vulnerabilities. Upstream code is otherwise unmodified.
+- Upstream `go test ./...`: `TestMediaArchiveLiveAndHistoryPrivacy` failed once in 5 full
+  runs (10 s timeout under parallel load); it passed alone and in 4 full runs, with and
+  without the override. Treated as a timing flake in upstream, not caused by the override.

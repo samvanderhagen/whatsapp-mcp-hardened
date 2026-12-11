@@ -5,3 +5,5 @@ whisper_tag=v1.9.6
 whisper_commit=96ec4d9823e9d0211944172da35f9f29134af990
 whisper_model_url=https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
 whisper_model_sha256=1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b
+# Dependency bumps applied at build time (spec R22: re-check on each update; drop once upstream has them)
+go_dep_overrides="golang.org/x/net@v0.64.0"  # GO-2026-7051, found by govulncheck 2026-12-11
