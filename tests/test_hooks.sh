@@ -67,6 +67,16 @@ long="$(printf 'a%.0s' $(seq 1 400))TAIL-END"
 out=$(pre "{\"tool_name\":\"mcp__whatsapp__send_message\",\"tool_input\":{\"recipient\":\"1\",\"message\":\"$long\"}}")
 assert_contains "$(json_get "$out" 'd["hookSpecificOutput"]["permissionDecisionReason"]')" "TAIL-END" "end of a long message is shown"
 
+# review2 #2: quoted message and sync size are shown (every argument is)
+out=$(pre '{"tool_name":"mcp__whatsapp__send_reply","tool_input":{"chat_jid":"1@s.whatsapp.net","body":"ok","target_message_id":"QUOTED77","target_sender_jid":"999@s.whatsapp.net"}}')
+reason=$(json_get "$out" 'd["hookSpecificOutput"]["permissionDecisionReason"]')
+assert_contains "$reason" "QUOTED77" "send_reply shows the quoted message id"
+assert_contains "$reason" "999@s.whatsapp.net" "send_reply shows the quoted sender"
+out=$(pre '{"tool_name":"mcp__whatsapp__request_sync","tool_input":{"chat_jid":"1@s.whatsapp.net","count":100000,"anchor":"ANCH1"}}')
+reason=$(json_get "$out" 'd["hookSpecificOutput"]["permissionDecisionReason"]')
+assert_contains "$reason" "100000" "request_sync shows count"
+assert_contains "$reason" "ANCH1" "request_sync shows anchor"
+
 # post-untrusted marks whatsapp results only
 out=$(python3 -I "$POST" <<<'{"tool_name":"mcp__whatsapp__list_messages","tool_response":"x"}')
 ctx=$(json_get "$out" 'd["hookSpecificOutput"]["additionalContext"]')

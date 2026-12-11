@@ -26,14 +26,17 @@ def auth_headers():
     return json.loads(out.stdout)
 
 
-def parse_body(raw, content_type):
+def parse_body(raw, content_type, want_id=None):
+    """Return the JSON-RPC message answering want_id (SSE may carry notifications first)."""
     text = raw.decode()
-    if "text/event-stream" in content_type:
-        for line in text.splitlines():
-            if line.startswith("data:"):
-                return json.loads(line[5:].strip())
-        raise ValueError("no data line in event stream")
-    return json.loads(text)
+    if "text/event-stream" not in content_type:
+        return json.loads(text)
+    messages = [json.loads(line[5:].strip()) for line in text.splitlines()
+                if line.startswith("data:") and line[5:].strip()]
+    for msg in messages:
+        if want_id is None or msg.get("id") == want_id:
+            return msg
+    raise ValueError(f"no reply with id {want_id} in event stream")
 
 
 def post(url, payload, headers):
@@ -52,7 +55,7 @@ def post(url, payload, headers):
         session = resp.headers.get("Mcp-Session-Id")
         if not body:
             return None, session
-        return parse_body(body, resp.headers.get("Content-Type", "")), session
+        return parse_body(body, resp.headers.get("Content-Type", ""), payload.get("id")), session
 
 
 def call(url, method, params):
@@ -70,7 +73,7 @@ def call(url, method, params):
     post(url, {"jsonrpc": "2.0", "method": "notifications/initialized"}, headers)
     reply, _ = post(url, {"jsonrpc": "2.0", "id": 2, "method": method,
                           "params": params}, headers)
-    if reply is None or "error" in reply:
+    if reply is None or "error" in reply or "result" not in reply:
         raise RuntimeError(f"{method} failed: {reply}")
     return reply["result"]
 

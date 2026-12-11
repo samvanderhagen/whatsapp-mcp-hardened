@@ -6,6 +6,7 @@
 #                             install hooks/helper/units/settings, start whisper only
 #   install.sh register       register the MCP server in ~/WhatsApp-Claude (local scope)
 #   install.sh init-dirs      create the data dir, outbox and token only
+#   install.sh fetch-model U S D  download U to D only if its sha256 is S
 #   install.sh build-upstream rebuild whatsapp-mcp at the UPSTREAM pin (keeps .prev)
 set -euo pipefail
 
@@ -76,12 +77,19 @@ build_whisper() {
     install -m 700 "$src/build/bin/whisper-server" "$DATA/whisper/whisper-server"
     chmod -R go-rwx "$src"  # cmake writes some files 0644 regardless of umask (R2)
   fi
-  if [[ ! -f "$model" ]]; then
-    log "downloading $(basename "$model")"
-    curl -fsSL -o "$model.part" "$whisper_model_url"
-    mv "$model.part" "$model"
+  if [[ ! -f "$model" ]]; then fetch_model "$whisper_model_url" "$whisper_model_sha256" "$model"; fi
+  echo "$whisper_model_sha256  $model" | sha256sum -c --quiet || { log "model checksum mismatch; delete $model and rerun"; exit 1; }
+}
+
+fetch_model() { # <url> <sha256> <dest>: verify before moving into place
+  local url="$1" sha="$2" dest="$3"
+  mkdir -p "$(dirname "$dest")"
+  log "downloading $(basename "$dest")"
+  curl -fsSL -o "$dest.part" "$url" || { rm -f "$dest.part"; log "download failed"; exit 1; }
+  if ! echo "$sha  $dest.part" | sha256sum -c --quiet >/dev/null 2>&1; then
+    rm -f "$dest.part"; log "model checksum mismatch; nothing installed"; exit 1
   fi
-  echo "$whisper_model_sha256  $model" | sha256sum -c --quiet || { log "model checksum mismatch"; exit 1; }
+  mv "$dest.part" "$dest"
 }
 
 install_files() {
@@ -117,7 +125,8 @@ case "${1:-}" in
   render) render "${2:?usage: install.sh render <dir>}" ;;
   build-upstream) build_upstream ;;
   init-dirs) make_dirs ;;
+  fetch-model) fetch_model "${2:?url}" "${3:?sha256}" "${4:?dest}" ;;
   setup) setup ;;
   register) register ;;
-  *) sed -n '2,10p' "$0"; exit 2 ;;
+  *) sed -n '2,11p' "$0"; exit 2 ;;
 esac

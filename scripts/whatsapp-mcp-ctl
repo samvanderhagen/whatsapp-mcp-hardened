@@ -102,6 +102,11 @@ latest_backup() {
 cmd_update() {
   local dry=0; [[ "${1:-}" == --dry-run ]] && dry=1
   if ((dry)); then
+    if active whatsapp-mcp.service; then
+      # copying SQLite files under a live writer can give an inconsistent backup
+      say "dry-run: the daemon is running, so no backup was taken. A real update stops it, backs up store + binary, rebuilds at the UPSTREAM pin, starts it and runs check-tools."
+      return 0
+    fi
     backup
     say "dry-run: backup done; nothing stopped, built or replaced (bin/whatsapp-mcp.prev untouched)"
     return 0

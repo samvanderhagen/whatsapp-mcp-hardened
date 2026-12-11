@@ -45,6 +45,12 @@ assert_eq absent "$([[ -e "$T/data/bin/whatsapp-mcp.prev" ]] && echo present || 
 mode=$(stat -c '%a' "$(dirname "$(dirname "$b")")")
 assert_eq 700 "$mode" "backup dir is 0700"
 
+# review2 #1: a dry-run never copies the store while the daemon is running
+n_before=$(find "$T/data/backup" -mindepth 1 -maxdepth 1 | wc -l)
+out=$(STUB_ACTIVE=active "$CTL" update --dry-run 2>&1)
+assert_eq "$n_before" "$(find "$T/data/backup" -mindepth 1 -maxdepth 1 | wc -l)" "no backup taken from a running daemon"
+assert_contains "$out" "running" "dry-run explains why it skipped the backup"
+
 # R22: rollback restores binary and store from the latest backup
 printf 'new' > "$T/data/bin/whatsapp-mcp"; printf 'changed' > "$T/data/store/messages.db"
 "$CTL" rollback --yes >/dev/null 2>&1

@@ -67,15 +67,18 @@ def main():
             decide("deny", error)
             return
         parts.append(f"file: {info}")
-    # every argument that changes what is sent or written is shown, never truncated
-    for key, label in (("message", "text"), ("body", "text"), ("caption", "caption"),
-                       ("message_id", "message id"), ("output_path", "also writes to")):
-        if args.get(key):
-            parts.append(f"{label}: {args[key]}")
-    if args.get("view_once"):
-        parts.append("sent as view_once")
-    if args.get("mark_chat_read"):
-        parts.append("also marks the chat as read (mark_chat_read)")
+    # every argument is shown in full, so nothing that changes what is sent or written
+    # can hide from the prompt (target and media_path are already described above)
+    labels = {"message": "text", "body": "text", "output_path": "also writes to",
+              "view_once": "sent as view_once", "mark_chat_read": "also marks the chat as read (mark_chat_read)"}
+    for key in sorted(args):
+        value = args[key]
+        if key in ("recipient", "chat_jid", "media_path") or value in (None, "", False):
+            continue
+        if value is True:
+            parts.append(labels.get(key, key))
+        else:
+            parts.append(f"{labels.get(key, key)}: {value}")
     decide("ask", " | ".join(parts))
 
 
