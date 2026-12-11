@@ -1,0 +1,15 @@
+# Local speech-to-text for whatsapp-mcp (spec R16, R19). Rendered by scripts/install.sh.
+[Unit]
+Description=whisper.cpp server for whatsapp-mcp (loopback only)
+
+[Service]
+Type=exec
+UMask=0077
+WorkingDirectory={{DATA}}/whisper
+ExecStart={{DATA}}/whisper/whisper-server --host 127.0.0.1 --port 8178 -m {{DATA}}/whisper/ggml-small.bin -l pt --convert --inference-path /v1/audio/transcriptions
+StandardOutput=null
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# headersHelper for Claude Code (spec R5a): prints the bearer header for whatsapp-mcp.
+# The token stays in $WMCP_DATA/secrets.env (0600) and is never stored elsewhere.
+set -euo pipefail
+data="${WMCP_DATA:-$HOME/.local/share/whatsapp-mcp}"
+f="$data/secrets.env"
+if [[ ! -f "$f" ]]; then
+  echo "token-header: $f not found; run scripts/install.sh setup" >&2
+  exit 1
+fi
+mode=$(stat -c '%a' "$f")
+if [[ "$mode" != "600" ]]; then
+  echo "token-header: $f has mode $mode; it must be 600" >&2
+  exit 1
+fi
+token=$(sed -n 's/^WHATSAPP_MCP_TOKEN=\([0-9A-Za-z]*\)$/\1/p' "$f")
+if [[ -z "$token" ]]; then
+  echo "token-header: no WHATSAPP_MCP_TOKEN line in $f" >&2
+  exit 1
+fi
+printf '{"Authorization":"Bearer %s"}\n' "$token"

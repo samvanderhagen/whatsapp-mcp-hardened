@@ -1,0 +1,2 @@
+# Reviewed MCP resource templates; reading them is denied via ReadMcpResourceTool.
+whatsapp://media/{chat_jid}/{message_id}

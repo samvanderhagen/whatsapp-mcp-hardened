@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Installer for the WhatsApp MCP setup described in spec.md v3. No sudo.
+#
+#   install.sh render <dir>   render units + settings into <dir> (used by tests)
+#   install.sh setup          build pinned upstream + whisper, create dirs/token,
+#                             install hooks/helper/units/settings, start whisper only
+#   install.sh register       register the MCP server in ~/WhatsApp-Claude (local scope)
+#   install.sh build-upstream rebuild whatsapp-mcp at the UPSTREAM pin (keeps .prev)
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+DATA="${WMCP_DATA:-$HOME/.local/share/whatsapp-mcp}"
+OUTBOX="${WMCP_OUTBOX:-$HOME/WhatsApp-outbox}"
+FOLDER="${WMCP_FOLDER:-$HOME/WhatsApp-Claude}"
+UNITS="$HOME/.config/systemd/user"
+# shellcheck source=/dev/null
+source "$REPO/UPSTREAM"
+: "${whatsapp_mcp_repo:?}" "${whatsapp_mcp_commit:?}" "${whisper_repo:?}" "${whisper_tag:?}" \
+  "${whisper_commit:?}" "${whisper_model_url:?}" "${whisper_model_sha256:?}"
+
+log() { printf '[install] %s\n' "$*"; }
+
+render() { # <outdir>
+  local out="$1"
+  mkdir -p "$out"
+  for unit in whatsapp-mcp.service whisper-server.service; do
+    sed -e "s|{{DATA}}|$DATA|g" -e "s|{{OUTBOX}}|$OUTBOX|g" \
+      "$REPO/templates/$unit" > "$out/$unit"
+  done
+  python3 -I "$REPO/scripts/render_settings.py" "$REPO/templates" "$DATA" "$OUTBOX" "$out/settings.json"
+}
+
+make_dirs() {
+  umask 077
+  mkdir -p "$DATA"/{bin,store,backup,whisper,hooks} "$OUTBOX"
+  chmod 700 "$DATA" "$DATA"/{bin,store,backup,whisper,hooks} "$OUTBOX"
+  if [[ ! -f "$DATA/secrets.env" ]]; then
+    printf 'WHATSAPP_MCP_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$DATA/secrets.env"
+    log "created token in $DATA/secrets.env"
+  fi
+  chmod 600 "$DATA/secrets.env"
+}
+
+build_upstream() {
+  local src="$REPO/upstream"
+  [[ -d "$src/.git" ]] || git clone -q "$whatsapp_mcp_repo" "$src"
+  git -C "$src" fetch -q origin
+  git -C "$src" checkout -q "$whatsapp_mcp_commit"
+  [[ "$(git -C "$src" rev-parse HEAD)" == "$whatsapp_mcp_commit" ]] || { log "upstream pin mismatch"; exit 1; }
+  log "building whatsapp-mcp @ ${whatsapp_mcp_commit:0:12}"
+  (cd "$src" && CGO_ENABLED=1 go build -o "$DATA/bin/whatsapp-mcp.new" ./cmd/whatsapp-mcp)
+  if [[ -f "$DATA/bin/whatsapp-mcp" ]]; then mv "$DATA/bin/whatsapp-mcp" "$DATA/bin/whatsapp-mcp.prev"; fi
+  mv "$DATA/bin/whatsapp-mcp.new" "$DATA/bin/whatsapp-mcp"
+}
+
+build_whisper() {
+  local src="$DATA/whisper/src" model="$DATA/whisper/ggml-small.bin"
+  if [[ ! -x "$DATA/whisper/whisper-server" ]]; then
+    [[ -d "$src/.git" ]] || git clone -q --branch "$whisper_tag" --depth 1 "$whisper_repo" "$src"
+    [[ "$(git -C "$src" rev-parse HEAD)" == "$whisper_commit" ]] || { log "whisper pin mismatch"; exit 1; }
+    log "building whisper-server $whisper_tag (static)"
+    cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+      -DWHISPER_BUILD_EXAMPLES=ON > "$DATA/whisper/cmake.log" 2>&1
+    cmake --build "$src/build" -j"$(nproc)" --target whisper-server > "$DATA/whisper/build.log" 2>&1
+    install -m 700 "$src/build/bin/whisper-server" "$DATA/whisper/whisper-server"
+  fi
+  if [[ ! -f "$model" ]]; then
+    log "downloading $(basename "$model")"
+    curl -fsSL -o "$model.part" "$whisper_model_url"
+    mv "$model.part" "$model"
+  fi
+  echo "$whisper_model_sha256  $model" | sha256sum -c --quiet || { log "model checksum mismatch"; exit 1; }
+}
+
+install_files() {
+  install -m 700 "$REPO/hooks/pre-ask.py" "$REPO/hooks/post-untrusted.py" "$DATA/hooks/"
+  install -m 700 "$REPO/scripts/token-header" "$REPO/scripts/mcp_call.py" "$DATA/bin/"
+  local tmp; tmp=$(mktemp -d)
+  render "$tmp"
+  mkdir -p "$UNITS" "$FOLDER/.claude"
+  install -m 644 "$tmp/whatsapp-mcp.service" "$tmp/whisper-server.service" "$UNITS/"
+  install -m 600 "$tmp/settings.json" "$FOLDER/.claude/settings.json"
+  rm -r "$tmp"
+  systemctl --user daemon-reload
+}
+
+setup() {
+  make_dirs
+  build_upstream
+  build_whisper
+  install_files
+  systemctl --user enable --now whisper-server.service
+  log "done. whatsapp-mcp is installed but not started: pair with scripts/whatsapp-mcp-ctl pair"
+}
+
+register() {
+  cd "$FOLDER"
+  claude mcp remove --scope local whatsapp >/dev/null 2>&1 || true
+  claude mcp add-json --scope local whatsapp \
+    "{\"type\":\"http\",\"url\":\"http://127.0.0.1:8765/mcp\",\"headersHelper\":\"$DATA/bin/token-header\"}"
+  log "registered in $FOLDER (open claude there once and accept the trust dialog)"
+}
+
+case "${1:-}" in
+  render) render "${2:?usage: install.sh render <dir>}" ;;
+  build-upstream) build_upstream ;;
+  setup) setup ;;
+  register) register ;;
+  *) sed -n '2,9p' "$0"; exit 2 ;;
+esac

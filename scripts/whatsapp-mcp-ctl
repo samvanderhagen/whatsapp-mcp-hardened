@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Operate the WhatsApp MCP install (spec R1, R1a, R10a, R21, R22, R23). No sudo.
+#
+#   whatsapp-mcp-ctl status              units, readiness, connection state, disk
+#   whatsapp-mcp-ctl check-tools         live tools/resources vs templates/tools.* lists
+#   whatsapp-mcp-ctl pair                QR login with full history, then start the daemon
+#   whatsapp-mcp-ctl update [--dry-run]  back up store + binary, rebuild at UPSTREAM pin
+#   whatsapp-mcp-ctl rollback [--yes]    restore binary and store from the latest backup
+#   whatsapp-mcp-ctl unlink [--dry-run]  stop and remove everything this setup installed
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+DATA="${WMCP_DATA:-$HOME/.local/share/whatsapp-mcp}"
+OUTBOX="${WMCP_OUTBOX:-$HOME/WhatsApp-outbox}"
+FOLDER="${WMCP_FOLDER:-$HOME/WhatsApp-Claude}"
+UNITS="${WMCP_UNITS:-$HOME/.config/systemd/user}"
+URL="http://127.0.0.1:8765/mcp"
+export WMCP_TOKEN_HELPER="${WMCP_TOKEN_HELPER:-$DATA/bin/token-header}"
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'whatsapp-mcp-ctl: %s\n' "$*" >&2; exit 1; }
+active() { systemctl --user is-active --quiet "$1" 2>/dev/null; }
+mcp() { python3 -I "$REPO/scripts/mcp_call.py" "$URL" "$@"; }
+
+cmd_status() {
+  local rc=0 unit state
+  for unit in whatsapp-mcp.service whisper-server.service; do
+    state=$(systemctl --user is-active "$unit" 2>/dev/null || true)
+    say "$unit: ${state:-unknown}"
+    [[ "$state" == active ]] || rc=1
+  done
+  if [[ -x "$DATA/bin/whatsapp-mcp" ]] && "$DATA/bin/whatsapp-mcp" healthcheck >/dev/null 2>&1; then
+    say "readyz: ready"
+  else
+    say "readyz: NOT ready (unpaired, disconnected or daemon down)"; rc=1
+  fi
+  local st cs
+  if st=$(mcp tools/call '{"name":"get_status","arguments":{}}' 2>/dev/null); then
+    cs=$(python3 -I -c 'import json,re,sys
+r=json.load(sys.stdin); t=" ".join(c.get("text","") for c in r.get("content",[]))
+m=re.search(r"\"connection_state\"\s*:\s*\"([a-z_]+)\"", t); print(m.group(1) if m else "unknown")' <<<"$st")
+    say "connection_state: $cs"
+    case "$cs" in
+      logged_out) say "  ERROR: the phone logged this device out; re-pair (CLAUDE.md, R1a)"; rc=1 ;;
+      temporary_ban) say "  ERROR: temporary ban; stopping is recommended (spec R22)"; rc=1 ;;
+      client_outdated) say "  ERROR: protocol outdated; run the update procedure (R22)"; rc=1 ;;
+    esac
+  else
+    say "connection_state: unavailable (MCP call failed)"; rc=1
+  fi
+  say "store size: $(du -sh "$DATA/store" 2>/dev/null | cut -f1 || echo '?')"
+  say "free disk: $(df -h --output=avail "$DATA" 2>/dev/null | tail -1 | tr -d ' ' || echo '?')"
+  return "$rc"
+}
+
+cmd_check_tools() {
+  local tmp; tmp=$(mktemp -d); trap 'rm -r "$tmp"' RETURN
+  mcp tools/list > "$tmp/tools.json" || die "cannot list tools (is the daemon running?)"
+  mcp resources/templates/list > "$tmp/res.json" || die "cannot list resource templates"
+  python3 -I "$REPO/scripts/check_tools.py" "$tmp/tools.json" "$tmp/res.json" "$REPO/templates"
+}
+
+cmd_pair() {
+  if active whatsapp-mcp.service; then
+    die "whatsapp-mcp.service is running; stop it first: systemctl --user stop whatsapp-mcp.service"
+  fi
+  [[ -x "$DATA/bin/whatsapp-mcp" ]] || die "not installed; run scripts/install.sh setup"
+  say "Scan the QR with WhatsApp > Linked devices. Keep the phone online until history sync ends."
+  (umask 077; "$DATA/bin/whatsapp-mcp" -store "$DATA/store" login -full-history)
+  say "Paired. Starting the daemon now so the history sync can continue."
+  systemctl --user enable --now whatsapp-mcp.service
+}
+
+backup() {
+  local dest; dest="$DATA/backup/$(date +%Y%m%d-%H%M%S)"
+  (umask 077; mkdir -p "$dest"; cp -a "$DATA/store" "$dest/store")
+  chmod 700 "$DATA/backup" "$dest"
+  if [[ -f "$DATA/bin/whatsapp-mcp" ]]; then cp -a "$DATA/bin/whatsapp-mcp" "$DATA/bin/whatsapp-mcp.prev"; fi
+  say "backup: store copied to $dest; current binary kept as bin/whatsapp-mcp.prev"
+}
+
+cmd_update() {
+  local dry=0; [[ "${1:-}" == --dry-run ]] && dry=1
+  if ((dry)) && active whatsapp-mcp.service; then
+    say "dry-run: the daemon is running; a real update stops it, backs up the store and binary, rebuilds at the UPSTREAM pin, starts it and runs check-tools"
+    return 0
+  fi
+  if active whatsapp-mcp.service; then systemctl --user stop whatsapp-mcp.service; fi
+  backup
+  if ((dry)); then say "dry-run: backup done; build skipped"; return 0; fi
+  "$REPO/scripts/install.sh" build-upstream
+  systemctl --user start whatsapp-mcp.service
+  sleep 5
+  cmd_check_tools
+  say "update done. Run tests/proof.sh, then record the new pin as approved."
+}
+
+cmd_rollback() {
+  [[ "${1:-}" == --yes ]] || { read -r -p "Restore binary and store from the latest backup? [y/N] " a; [[ "$a" == y ]] || exit 1; }
+  local last; last=$(find "$DATA/backup" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)
+  [[ -n "$last" && -f "$DATA/bin/whatsapp-mcp.prev" ]] || die "no backup or previous binary to restore"
+  if active whatsapp-mcp.service; then systemctl --user stop whatsapp-mcp.service; fi
+  cp -a "$DATA/bin/whatsapp-mcp.prev" "$DATA/bin/whatsapp-mcp"
+  rm -rf "${DATA:?}/store"
+  cp -a "$last/store" "$DATA/store"
+  say "rolled back to $last"
+  if [[ -f "$UNITS/whatsapp-mcp.service" ]]; then systemctl --user start whatsapp-mcp.service; fi
+}
+
+cmd_unlink() {
+  local dry=0; [[ "${1:-}" == --dry-run ]] && dry=1
+  local paths=("$DATA" "$UNITS/whatsapp-mcp.service" "$UNITS/whisper-server.service" "$FOLDER/.claude")
+  say "This removes:"
+  printf '  %s\n' "${paths[@]}"
+  say "  the MCP registration (claude mcp remove --scope local whatsapp, in $FOLDER)"
+  say "Asked separately: $OUTBOX (may hold your own files)"
+  say "On the phone (manual): WhatsApp > Linked devices > remove this linked device"
+  if ((dry)); then say "dry-run: nothing removed"; return 0; fi
+  read -r -p "Type UNLINK to stop the services and delete all of the above: " a
+  [[ "$a" == UNLINK ]] || die "aborted"
+  systemctl --user disable --now whatsapp-mcp.service whisper-server.service || true
+  (cd "$FOLDER" 2>/dev/null && claude mcp remove --scope local whatsapp) || true
+  rm -rf "${paths[@]}"
+  systemctl --user daemon-reload || true
+  read -r -p "Also delete $OUTBOX? [y/N] " b
+  if [[ "$b" == y ]]; then rm -rf "$OUTBOX"; fi
+  say "Left over (should be empty):"
+  for p in "${paths[@]}" "$OUTBOX"; do [[ -e "$p" ]] && say "  $p"; done
+  say "Remember to remove the linked device on the phone."
+}
+
+case "${1:-}" in
+  status) cmd_status ;;
+  check-tools) cmd_check_tools ;;
+  pair) cmd_pair ;;
+  update) cmd_update "${2:-}" ;;
+  rollback) cmd_rollback "${2:-}" ;;
+  unlink) cmd_unlink "${2:-}" ;;
+  *) sed -n '2,10p' "$0"; exit 2 ;;
+esac

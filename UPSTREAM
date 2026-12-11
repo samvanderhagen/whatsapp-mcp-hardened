@@ -1,0 +1,7 @@
+whatsapp_mcp_repo=https://github.com/Sealjay/mcp-whatsapp.git
+whatsapp_mcp_commit=0623f3b0949d2b13a1c3bfa099b3c8008d002a55
+whisper_repo=https://github.com/ggml-org/whisper.cpp.git
+whisper_tag=v1.9.6
+whisper_commit=96ec4d9823e9d0211944172da35f9f29134af990
+whisper_model_url=https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
+whisper_model_sha256=1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b

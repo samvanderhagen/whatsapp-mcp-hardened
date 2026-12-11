@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""PreToolUse hook (spec R8): force a human prompt for WhatsApp write/download tools.
+
+The prompt appears even when the session runs in auto or acceptEdits mode. For file
+sends it shows what is about to leave the machine (size, type, mtime, never contents)
+and denies paths outside the outbox before the server sees them.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+ASK = {"send_message", "send_file", "send_audio_message", "send_reply",
+       "request_sync", "download_media"}
+FILE_TOOLS = {"send_file", "send_audio_message"}
+
+
+def decide(decision, reason):
+    print(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": decision,
+        "permissionDecisionReason": reason,
+    }}))
+
+
+def describe_file(path, outbox):
+    real = os.path.realpath(path)
+    root = os.path.realpath(outbox)
+    if os.path.commonpath([real, root]) != root or not os.path.isfile(real):
+        return None, f"WhatsApp: {path} is not a regular file inside {outbox}; only files the owner put there can be sent"
+    st = os.stat(real)
+    try:
+        mime = subprocess.run(["file", "-b", "--mime-type", real], capture_output=True,
+                              text=True, check=False, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        mime = "unknown type"
+    mtime = time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))
+    return f"{os.path.basename(real)}, {st.st_size} bytes, {mime or 'unknown type'}, modified {mtime}", None
+
+
+def main():
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        decide("ask", "WhatsApp: hook could not parse the request; confirm manually")
+        return
+    tool = str(data.get("tool_name", ""))
+    if not tool.startswith("mcp__whatsapp__"):
+        return
+    name = tool.split("__")[-1]
+    if name not in ASK:
+        return
+    args = data.get("tool_input") or {}
+    target = args.get("recipient") or args.get("chat_jid") or "?"
+    parts = [f"WhatsApp {name} -> {target}"]
+    if name in FILE_TOOLS:
+        path = args.get("media_path")
+        if not path:
+            decide("deny", "WhatsApp: no media_path given")
+            return
+        outbox = os.environ.get("WMCP_OUTBOX", os.path.expanduser("~/WhatsApp-outbox"))
+        info, error = describe_file(path, outbox)
+        if error:
+            decide("deny", error)
+            return
+        parts.append(f"file: {info}")
+    if "message" in args:
+        parts.append(f"text: {str(args['message'])[:300]}")
+    if "body" in args:
+        parts.append(f"text: {str(args['body'])[:300]}")
+    if args.get("mark_chat_read"):
+        parts.append("also marks the chat as read (mark_chat_read)")
+    decide("ask", " | ".join(parts))
+
+
+if __name__ == "__main__":
+    main()

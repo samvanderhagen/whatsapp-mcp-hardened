@@ -1,0 +1,6 @@
+send_message
+send_file
+send_audio_message
+send_reply
+request_sync
+download_media

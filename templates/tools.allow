@@ -1,0 +1,11 @@
+search_contacts
+list_messages
+list_chats
+get_chat
+get_message_context
+get_poll_results
+list_groups
+get_group_info
+get_status
+pairing_status
+transcribe_audio

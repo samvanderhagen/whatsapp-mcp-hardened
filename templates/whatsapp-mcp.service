@@ -1,0 +1,19 @@
+# whatsapp-mcp daemon (spec R4, R5, R19). Rendered by scripts/install.sh.
+[Unit]
+Description=whatsapp-mcp daemon (Sealjay/mcp-whatsapp, pinned)
+After=network-online.target whisper-server.service
+
+[Service]
+Type=exec
+UMask=0077
+EnvironmentFile={{DATA}}/secrets.env
+Environment=WHATSAPP_MCP_MEDIA_ROOT={{OUTBOX}}
+Environment=WHATSAPP_MCP_TRANSCRIBE_URL=http://127.0.0.1:8178
+Environment=WHATSAPP_MCP_TRANSCRIBE_LANGUAGE=pt
+WorkingDirectory={{DATA}}
+ExecStart={{DATA}}/bin/whatsapp-mcp -store {{DATA}}/store serve -addr 127.0.0.1:8765 -allow-remote
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=default.target

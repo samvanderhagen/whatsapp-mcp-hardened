@@ -1,0 +1,4 @@
+upstream/
+.gstack/
+*.env
+store/
