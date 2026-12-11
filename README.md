@@ -137,5 +137,5 @@ resultados estão em [`plan.md`](plan.md#spike-results-2026-12-11-against-an-unp
 - [`whatsmeow`](https://github.com/tulir/whatsmeow) (MPL-2.0).
 - [`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) (MIT).
 
-Projeto independente, sem relação com o WhatsApp, a Meta ou a Anthropic. Este
-repositório ainda não tem uma licença própria.
+Projeto independente, sem relação com o WhatsApp, a Meta ou a Anthropic.
+Este repositório é distribuído sob a [licença MIT](LICENSE).
