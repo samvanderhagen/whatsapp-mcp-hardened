@@ -59,16 +59,21 @@ def main():
         if not path:
             decide("deny", "WhatsApp: no media_path given")
             return
-        outbox = os.environ.get("WMCP_OUTBOX", os.path.expanduser("~/WhatsApp-outbox"))
+        # the installer passes the configured outbox as argv[1]; env/default are fallbacks
+        outbox = (sys.argv[1] if len(sys.argv) > 1 else
+                  os.environ.get("WMCP_OUTBOX", os.path.expanduser("~/WhatsApp-outbox")))
         info, error = describe_file(path, outbox)
         if error:
             decide("deny", error)
             return
         parts.append(f"file: {info}")
-    if "message" in args:
-        parts.append(f"text: {str(args['message'])[:300]}")
-    if "body" in args:
-        parts.append(f"text: {str(args['body'])[:300]}")
+    # every argument that changes what is sent or written is shown, never truncated
+    for key, label in (("message", "text"), ("body", "text"), ("caption", "caption"),
+                       ("message_id", "message id"), ("output_path", "also writes to")):
+        if args.get(key):
+            parts.append(f"{label}: {args[key]}")
+    if args.get("view_once"):
+        parts.append("sent as view_once")
     if args.get("mark_chat_read"):
         parts.append("also marks the chat as read (mark_chat_read)")
     decide("ask", " | ".join(parts))

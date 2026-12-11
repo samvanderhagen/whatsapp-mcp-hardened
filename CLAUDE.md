@@ -7,7 +7,7 @@ Artifacts: `intent.md` → `spec.md` (v3, requirements R1–R23) → `plan.md` (
 
 ## Commands
 - `bash tests/run.sh` — offline tests + shellcheck. Healthy: every line `ok`, last line
-  `RESULT: PASS` (90 checks today).
+  `RESULT: PASS` (110 checks today).
 - `scripts/install.sh setup` — build pinned upstream + whisper, create dirs/token, install
   units/settings/hooks, start whisper only. `install.sh register` — MCP registration.
 - `scripts/whatsapp-mcp-ctl status|check-tools|pair|update [--dry-run]|rollback|unlink [--dry-run]`.

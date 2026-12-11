@@ -44,4 +44,8 @@ assert_eq 0 "$(check 'sum(1 for r in d["permissions"]["allow"] if r.startswith("
 assert_eq True "$(check '"pre-ask.py" in json.dumps(d["hooks"]["PreToolUse"])')" "pre-ask hook wired"
 assert_eq True "$(check '"post-untrusted.py" in json.dumps(d["hooks"]["PostToolUse"])')" "post-untrusted hook wired"
 assert_eq True "$(check '"'"$H"'/.local/share/whatsapp-mcp/hooks/" in json.dumps(d["hooks"])')" "hooks run from the data dir"
+# review #6: a custom outbox reaches the hook command
+HOME="$H" WMCP_OUTBOX="$T/my-out" "$ROOT/scripts/install.sh" render "$T/out2" >/dev/null
+cmd=$(json_get "$(cat "$T/out2/settings.json")" 'd["hooks"]["PreToolUse"][0]["hooks"][0]["command"]')
+assert_contains "$cmd" "pre-ask.py $T/my-out" "hook command carries the outbox"
 finish

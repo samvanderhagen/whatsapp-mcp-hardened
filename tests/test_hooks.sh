@@ -44,6 +44,29 @@ assert_eq "" "$(pre '{"tool_name":"mcp__other__send_message","tool_input":{}}')"
 out=$(pre '{"tool_name":"mcp__whatsapp__send_file","tool_input":{}}')
 assert_eq deny "$(json_get "$out" 'd["hookSpecificOutput"]["permissionDecision"]')" "send_file without media_path is denied"
 
+# review #6: the outbox comes from the hook's argument, not Claude Code's environment
+mkdir -p "$T/custom"; printf 'abc' > "$T/custom/a.txt"
+arg() { env -u WMCP_OUTBOX python3 -I "$PRE" "$T/custom" <<<"$1"; }
+out=$(arg "{\"tool_name\":\"mcp__whatsapp__send_file\",\"tool_input\":{\"recipient\":\"1\",\"media_path\":\"$T/custom/a.txt\"}}")
+assert_eq ask "$(json_get "$out" 'd["hookSpecificOutput"]["permissionDecision"]')" "file in the configured outbox asks"
+out=$(arg "{\"tool_name\":\"mcp__whatsapp__send_file\",\"tool_input\":{\"recipient\":\"1\",\"media_path\":\"$T/outbox/note.txt\"}}")
+assert_eq deny "$(json_get "$out" 'd["hookSpecificOutput"]["permissionDecision"]')" "file outside the configured outbox is denied"
+
+# review #7: caption, view_once, output_path and message id are shown
+out=$(pre "{\"tool_name\":\"mcp__whatsapp__send_file\",\"tool_input\":{\"recipient\":\"1\",\"media_path\":\"$T/outbox/note.txt\",\"caption\":\"SECRET-CAPTION\",\"view_once\":true}}")
+reason=$(json_get "$out" 'd["hookSpecificOutput"]["permissionDecisionReason"]')
+assert_contains "$reason" "SECRET-CAPTION" "caption is shown"
+assert_contains "$reason" "view_once" "view_once is flagged"
+out=$(pre '{"tool_name":"mcp__whatsapp__download_media","tool_input":{"chat_jid":"1@s.whatsapp.net","message_id":"MSGID42","output_path":"/x/out.ogg"}}')
+reason=$(json_get "$out" 'd["hookSpecificOutput"]["permissionDecisionReason"]')
+assert_contains "$reason" "MSGID42" "download shows the message id"
+assert_contains "$reason" "/x/out.ogg" "download shows output_path"
+
+# review #8: long text is shown in full
+long="$(printf 'a%.0s' $(seq 1 400))TAIL-END"
+out=$(pre "{\"tool_name\":\"mcp__whatsapp__send_message\",\"tool_input\":{\"recipient\":\"1\",\"message\":\"$long\"}}")
+assert_contains "$(json_get "$out" 'd["hookSpecificOutput"]["permissionDecisionReason"]')" "TAIL-END" "end of a long message is shown"
+
 # post-untrusted marks whatsapp results only
 out=$(python3 -I "$POST" <<<'{"tool_name":"mcp__whatsapp__list_messages","tool_response":"x"}')
 ctx=$(json_get "$out" 'd["hookSpecificOutput"]["additionalContext"]')

@@ -5,6 +5,7 @@ Usage: render_settings.py <templates-dir> <data-dir> <outbox-dir> <out-file>
 Absolute paths in permission rules use the `//` prefix (a single `/` is relative).
 """
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -37,7 +38,7 @@ def main():
         },
         "hooks": {
             "PreToolUse": [{"matcher": "mcp__whatsapp__.*", "hooks": [
-                {"type": "command", "command": f"python3 -I {hooks}/pre-ask.py"}]}],
+                {"type": "command", "command": f"python3 -I {shlex.quote(hooks + '/pre-ask.py')} {shlex.quote(outbox)}"}]}],
             "PostToolUse": [{"matcher": "mcp__whatsapp__.*", "hooks": [
                 {"type": "command", "command": f"python3 -I {hooks}/post-untrusted.py"}]}],
         },

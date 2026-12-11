@@ -134,7 +134,7 @@ only after the owner says so (no remote exists yet; owner chooses where).
 | R19 | both units `active`, `UMask=0077` in `systemctl --user show` |
 | R20 | `journalctl --user -u whatsapp-mcp -u whisper-server` contains none of: the token, a full test phone number, a planted message text, a transcribed phrase |
 | R21 | `ctl status` output has unit states, readyz, connection_state, disk lines |
-| R22 | `ctl update --dry-run` makes the backup and keeps `.prev`; `ctl rollback` on a scratch copy restores |
+| R22 | `ctl update --dry-run` makes a complete backup (store + binary) and never touches `.prev`; `ctl rollback` restores only a complete backup and keeps the live store until the copy succeeds |
 | R23 | `ctl unlink --dry-run` lists every path/registration it would remove; manual: phone device removed |
 
 Offline: `tests/run.sh` green and `shellcheck` clean. Healthy output of both is recorded in
@@ -183,3 +183,18 @@ Also confirmed live: `/mcp` without token 401, wrong `Host` 403, with token 200,
   uncached voice note) and the `claude -p` prompt needs `--` after `--allowedTools`.
 - Still manual: R8 forced prompt on the real install, R13 "count stable 10 min",
   R23 phone-side removal, owner assignment (group summary).
+
+## Review fixes (Step 7, 2026-12-11)
+`/review` on PR #1 found 6 important issues and 2 nits; each got a failing test first.
+- ctl `update`: no leftover RETURN trap (spurious `tmp: unbound variable`); a failed build
+  restarts the previous binary instead of leaving the daemon stopped.
+- Backups are self-contained (`store/`, binary, `COMPLETE`), built under `.partial-*` and
+  renamed when done, with nanosecond names (two backups in one second collided; found while
+  testing). `rollback` uses the newest complete backup and keeps the live store aside until
+  the copy succeeds. `update --dry-run` no longer overwrites `bin/whatsapp-mcp.prev`.
+- `install.sh init-dirs`: the token is checked as 64 hex characters before writing; an
+  openssl failure aborts with no `secrets.env`.
+- `pre-ask.py` takes the outbox as its argument (rendered into settings), and shows caption,
+  view_once, message id, output_path and the full message text.
+- `status` no longer aborts when the MCP reply has no parsable state.
+Offline: 110 checks + shellcheck pass. Live `tests/proof.sh` passes after reinstall.

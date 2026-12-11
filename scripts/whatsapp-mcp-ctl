@@ -16,11 +16,14 @@ FOLDER="${WMCP_FOLDER:-$HOME/WhatsApp-Claude}"
 UNITS="${WMCP_UNITS:-$HOME/.config/systemd/user}"
 URL="http://127.0.0.1:8765/mcp"
 export WMCP_TOKEN_HELPER="${WMCP_TOKEN_HELPER:-$DATA/bin/token-header}"
+INSTALL="${WMCP_INSTALL:-$REPO/scripts/install.sh}"   # overridable for tests
+MCP_CALL="${WMCP_MCP_CALL:-python3 -I $REPO/scripts/mcp_call.py}"
+SETTLE="${WMCP_SETTLE:-5}"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'whatsapp-mcp-ctl: %s\n' "$*" >&2; exit 1; }
 active() { systemctl --user is-active --quiet "$1" 2>/dev/null; }
-mcp() { python3 -I "$REPO/scripts/mcp_call.py" "$URL" "$@"; }
+mcp() { $MCP_CALL "$URL" "$@"; }
 
 cmd_status() {
   local rc=0 unit state
@@ -38,7 +41,7 @@ cmd_status() {
   if st=$(mcp tools/call '{"name":"get_status","arguments":{}}' 2>/dev/null); then
     cs=$(python3 -I -c 'import json,re,sys
 r=json.load(sys.stdin); t=" ".join(c.get("text","") for c in r.get("content",[]))
-m=re.search(r"\"connection_state\"\s*:\s*\"([a-z_]+)\"", t); print(m.group(1) if m else "unknown")' <<<"$st")
+m=re.search(r"\"connection_state\"\s*:\s*\"([a-z_]+)\"", t); print(m.group(1) if m else "unknown")' <<<"$st" 2>/dev/null) || cs=unknown
     say "connection_state: $cs"
     case "$cs" in
       logged_out) say "  ERROR: the phone logged this device out; re-pair (CLAUDE.md, R1a)"; rc=1 ;;
@@ -54,10 +57,13 @@ m=re.search(r"\"connection_state\"\s*:\s*\"([a-z_]+)\"", t); print(m.group(1) if
 }
 
 cmd_check_tools() {
-  local tmp; tmp=$(mktemp -d); trap 'rm -r "$tmp"' RETURN
-  mcp tools/list > "$tmp/tools.json" || die "cannot list tools (is the daemon running?)"
-  mcp resources/templates/list > "$tmp/res.json" || die "cannot list resource templates"
-  python3 -I "$REPO/scripts/check_tools.py" "$tmp/tools.json" "$tmp/res.json" "$REPO/templates"
+  local tmp rc=0
+  tmp=$(mktemp -d)
+  if ! mcp tools/list > "$tmp/tools.json"; then rm -r "$tmp"; die "cannot list tools (is the daemon running?)"; fi
+  if ! mcp resources/templates/list > "$tmp/res.json"; then rm -r "$tmp"; die "cannot list resource templates"; fi
+  python3 -I "$REPO/scripts/check_tools.py" "$tmp/tools.json" "$tmp/res.json" "$REPO/templates" || rc=$?
+  rm -r "$tmp"
+  return "$rc"
 }
 
 cmd_pair() {
@@ -71,38 +77,65 @@ cmd_pair() {
   systemctl --user enable --now whatsapp-mcp.service
 }
 
+# A backup is backup/<date>/{store/, whatsapp-mcp, COMPLETE}. It is built under a
+# temporary name and renamed only when complete, so rollback never sees a partial one.
 backup() {
-  local dest; dest="$DATA/backup/$(date +%Y%m%d-%H%M%S)"
-  (umask 077; mkdir -p "$dest"; cp -a "$DATA/store" "$dest/store")
-  chmod 700 "$DATA/backup" "$dest"
-  if [[ -f "$DATA/bin/whatsapp-mcp" ]]; then cp -a "$DATA/bin/whatsapp-mcp" "$DATA/bin/whatsapp-mcp.prev"; fi
-  say "backup: store copied to $dest; current binary kept as bin/whatsapp-mcp.prev"
+  local name dest tmp
+  name=$(date +%Y%m%d-%H%M%S-%N); dest="$DATA/backup/$name"; tmp="$DATA/backup/.partial-$name"
+  (umask 077; mkdir -p "$tmp")
+  chmod 700 "$DATA/backup"
+  cp -a "$DATA/store" "$tmp/store"
+  if [[ -f "$DATA/bin/whatsapp-mcp" ]]; then cp -a "$DATA/bin/whatsapp-mcp" "$tmp/whatsapp-mcp"; fi
+  touch "$tmp/COMPLETE"
+  mv -T "$tmp" "$dest"
+  say "backup: store and binary copied to $dest"
+}
+
+latest_backup() {
+  local d
+  for d in $(find "$DATA/backup" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | sort -r); do
+    if [[ -f "$d/COMPLETE" && -d "$d/store" && -f "$d/whatsapp-mcp" ]]; then echo "$d"; return 0; fi
+  done
+  return 1
 }
 
 cmd_update() {
   local dry=0; [[ "${1:-}" == --dry-run ]] && dry=1
-  if ((dry)) && active whatsapp-mcp.service; then
-    say "dry-run: the daemon is running; a real update stops it, backs up the store and binary, rebuilds at the UPSTREAM pin, starts it and runs check-tools"
+  if ((dry)); then
+    backup
+    say "dry-run: backup done; nothing stopped, built or replaced (bin/whatsapp-mcp.prev untouched)"
     return 0
   fi
-  if active whatsapp-mcp.service; then systemctl --user stop whatsapp-mcp.service; fi
+  local was_active=0
+  if active whatsapp-mcp.service; then was_active=1; fi
+  systemctl --user stop whatsapp-mcp.service || true
   backup
-  if ((dry)); then say "dry-run: backup done; build skipped"; return 0; fi
-  "$REPO/scripts/install.sh" build-upstream
+  if ! "$INSTALL" build-upstream; then
+    # the build writes to .new and only swaps on success, so the old binary is intact
+    say "update: build failed; restarting the previous binary"
+    systemctl --user start whatsapp-mcp.service || true
+    return 1
+  fi
   systemctl --user start whatsapp-mcp.service
-  sleep 5
+  sleep "$SETTLE"
   cmd_check_tools
+  ((was_active)) || say "note: the daemon was stopped before the update and is now running"
   say "update done. Run tests/proof.sh, then record the new pin as approved."
 }
 
 cmd_rollback() {
   [[ "${1:-}" == --yes ]] || { read -r -p "Restore binary and store from the latest backup? [y/N] " a; [[ "$a" == y ]] || exit 1; }
-  local last; last=$(find "$DATA/backup" -mindepth 1 -maxdepth 1 -type d | sort | tail -1)
-  [[ -n "$last" && -f "$DATA/bin/whatsapp-mcp.prev" ]] || die "no backup or previous binary to restore"
+  local last; last=$(latest_backup) || die "no complete backup to restore"
   if active whatsapp-mcp.service; then systemctl --user stop whatsapp-mcp.service; fi
-  cp -a "$DATA/bin/whatsapp-mcp.prev" "$DATA/bin/whatsapp-mcp"
-  rm -rf "${DATA:?}/store"
-  cp -a "$last/store" "$DATA/store"
+  # keep the current store aside until the restored copy is fully in place
+  rm -rf "${DATA:?}/store.rollback-old"
+  mv "$DATA/store" "$DATA/store.rollback-old"
+  if ! cp -a "$last/store" "$DATA/store"; then
+    rm -rf "${DATA:?}/store"; mv "$DATA/store.rollback-old" "$DATA/store"
+    die "restore failed; the current store was put back"
+  fi
+  cp -a "$last/whatsapp-mcp" "$DATA/bin/whatsapp-mcp"
+  rm -rf "${DATA:?}/store.rollback-old"
   say "rolled back to $last"
   if [[ -f "$UNITS/whatsapp-mcp.service" ]]; then systemctl --user start whatsapp-mcp.service; fi
 }

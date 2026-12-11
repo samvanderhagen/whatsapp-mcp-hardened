@@ -5,6 +5,7 @@
 #   install.sh setup          build pinned upstream + whisper, create dirs/token,
 #                             install hooks/helper/units/settings, start whisper only
 #   install.sh register       register the MCP server in ~/WhatsApp-Claude (local scope)
+#   install.sh init-dirs      create the data dir, outbox and token only
 #   install.sh build-upstream rebuild whatsapp-mcp at the UPSTREAM pin (keeps .prev)
 set -euo pipefail
 
@@ -35,7 +36,11 @@ make_dirs() {
   mkdir -p "$DATA"/{bin,store,backup,whisper,hooks} "$OUTBOX"
   chmod 700 "$DATA" "$DATA"/{bin,store,backup,whisper,hooks} "$OUTBOX"
   if [[ ! -f "$DATA/secrets.env" ]]; then
-    printf 'WHATSAPP_MCP_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$DATA/secrets.env"
+    local tok
+    tok=$(openssl rand -hex 32) || { log "openssl rand failed; no token written"; exit 1; }
+    [[ "$tok" =~ ^[0-9a-f]{64}$ ]] || { log "openssl gave an invalid token; no token written"; exit 1; }
+    printf 'WHATSAPP_MCP_TOKEN=%s\n' "$tok" > "$DATA/secrets.env.tmp"
+    mv "$DATA/secrets.env.tmp" "$DATA/secrets.env"
     log "created token in $DATA/secrets.env"
   fi
   chmod 600 "$DATA/secrets.env"
@@ -111,7 +116,8 @@ register() {
 case "${1:-}" in
   render) render "${2:?usage: install.sh render <dir>}" ;;
   build-upstream) build_upstream ;;
+  init-dirs) make_dirs ;;
   setup) setup ;;
   register) register ;;
-  *) sed -n '2,9p' "$0"; exit 2 ;;
+  *) sed -n '2,10p' "$0"; exit 2 ;;
 esac
