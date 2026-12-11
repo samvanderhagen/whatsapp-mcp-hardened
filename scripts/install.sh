@@ -56,6 +56,7 @@ build_upstream() {
   (cd "$src" && CGO_ENABLED=1 go build -o "$DATA/bin/whatsapp-mcp.new" ./cmd/whatsapp-mcp)
   if [[ -f "$DATA/bin/whatsapp-mcp" ]]; then mv "$DATA/bin/whatsapp-mcp" "$DATA/bin/whatsapp-mcp.prev"; fi
   mv "$DATA/bin/whatsapp-mcp.new" "$DATA/bin/whatsapp-mcp"
+  chmod 700 "$DATA/bin/whatsapp-mcp"  # go build ignores the caller's umask for the mode it sets (R2)
 }
 
 build_whisper() {
@@ -68,6 +69,7 @@ build_whisper() {
       -DWHISPER_BUILD_EXAMPLES=ON > "$DATA/whisper/cmake.log" 2>&1
     cmake --build "$src/build" -j"$(nproc)" --target whisper-server > "$DATA/whisper/build.log" 2>&1
     install -m 700 "$src/build/bin/whisper-server" "$DATA/whisper/whisper-server"
+    chmod -R go-rwx "$src"  # cmake writes some files 0644 regardless of umask (R2)
   fi
   if [[ ! -f "$model" ]]; then
     log "downloading $(basename "$model")"

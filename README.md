@@ -127,7 +127,7 @@ resultados estão em [`plan.md`](plan.md#spike-results-2026-12-11-against-an-unp
 - [x] Spec, plano e testes de viabilidade
 - [x] Scripts, hooks, templates e testes offline
 - [x] Instalação, whisper rodando, varredura de vulnerabilidades
-- [ ] Pareamento e testes ao vivo (`tests/proof.sh`)
+- [x] Pareamento e testes ao vivo (`tests/proof.sh`)
 - [ ] Revisão final
 
 ## Créditos e licenças

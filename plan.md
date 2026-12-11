@@ -172,3 +172,14 @@ Also confirmed live: `/mcp` without token 401, wrong `Host` 403, with token 200,
 - Upstream `go test ./...`: `TestMediaArchiveLiveAndHistoryPrivacy` failed once in 5 full
   runs (10 s timeout under parallel load); it passed alone and in 4 full runs, with and
   without the override. Treated as a timing flake in upstream, not caused by the override.
+
+## Proof run (Step 6, 2026-12-11)
+- Paired 18:04; `check-tools` OK on the live server; folder trust accepted by the owner.
+- `bash tests/proof.sh`: all checks pass (R1–R5a, R7, R9–R21, R23). History: ~130.8k
+  messages back to 2026-05-03, 148 groups.
+- Found and fixed by the proof run: cmake leaves `0644` files in `whisper/src` and
+  `go build` writes the binary `0755` regardless of umask → `install.sh` now chmods both (R2).
+  Two test bugs fixed in `proof.sh` (transcript field is `transcript`; R18 must use an
+  uncached voice note) and the `claude -p` prompt needs `--` after `--allowedTools`.
+- Still manual: R8 forced prompt on the real install, R13 "count stable 10 min",
+  R23 phone-side removal, owner assignment (group summary).
