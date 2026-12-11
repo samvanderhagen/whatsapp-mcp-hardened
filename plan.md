@@ -198,3 +198,16 @@ Also confirmed live: `/mcp` without token 401, wrong `Host` 403, with token 200,
   view_once, message id, output_path and the full message text.
 - `status` no longer aborts when the MCP reply has no parsable state.
 Offline: 110 checks + shellcheck pass. Live `tests/proof.sh` passes after reinstall.
+
+## Second review fixes (2026-12-11)
+A second `/code-review` found 5 important issues and 1 nit; each got a failing test first.
+- `update --dry-run` takes no backup while the daemon runs (live SQLite copy could be
+  inconsistent and become the rollback target).
+- `pre-ask.py` shows every tool argument (quoted message on `send_reply`, `count`/`anchor`
+  on `request_sync`, …), not a fixed list.
+- `mcp_call.py` returns the SSE message whose id matches the request and errors cleanly
+  when there is no result.
+- `install.sh fetch-model` checks the sha256 on the `.part` file before moving it in place.
+- `proof.sh` runs under `umask 077`, keeps the probe in its own dir, and passes the token
+  only through 0600 files.
+Offline: 125 checks + shellcheck pass. Live `tests/proof.sh` passes.

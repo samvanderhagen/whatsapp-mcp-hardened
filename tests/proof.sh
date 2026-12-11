@@ -2,6 +2,7 @@
 # Live Proof checks (plan.md "Proof") against the running, paired install.
 # Never prints message contents, names, numbers or transcripts: only pass/fail and counts.
 #   bash tests/proof.sh [--skip-claude]   (--skip-claude skips the headless R9/R10 runs)
+umask 077  # transcripts and the token file written below stay private
 # shellcheck source=tests/lib.sh
 source "$(dirname "$0")/lib.sh"
 DATA="${WMCP_DATA:-$HOME/.local/share/whatsapp-mcp}"
@@ -45,15 +46,17 @@ listen=$(ss -ltnH | awk '{print $4}' | grep -E ':(8765|8178)$' | sort | tr '\n' 
 assert_eq "127.0.0.1:8178 127.0.0.1:8765 " "$listen" "only loopback listeners"
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"proof","version":"0"}}}'
 hdr=(-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream')
-auth="Authorization: Bearer $(token)"
+# the token goes through 0600 files, never through argv (visible in /proc)
+printf 'Authorization: Bearer %s\n' "$(token)" > "$T/auth.hdr"
+token > "$T/token.pat"
 assert_eq 200 "$(code http://127.0.0.1:8765/healthz)" "/healthz 200"
 assert_eq 401 "$(code -X POST "${hdr[@]}" -d "$init" "$URL")" "no token -> 401"
-assert_eq 403 "$(code -X POST "${hdr[@]}" -H "$auth" -H 'Host: evil.com' -d "$init" "$URL")" "Host evil.com -> 403"
-assert_eq 403 "$(code -X POST "${hdr[@]}" -H "$auth" -H 'Origin: http://evil.com' -d "$init" "$URL")" "Origin evil.com -> 403"
-assert_eq 200 "$(code -X POST "${hdr[@]}" -H "$auth" -d "$init" "$URL")" "with token -> 200"
+assert_eq 403 "$(code -X POST "${hdr[@]}" -H @"$T/auth.hdr" -H 'Host: evil.com' -d "$init" "$URL")" "Host evil.com -> 403"
+assert_eq 403 "$(code -X POST "${hdr[@]}" -H @"$T/auth.hdr" -H 'Origin: http://evil.com' -d "$init" "$URL")" "Origin evil.com -> 403"
+assert_eq 200 "$(code -X POST "${hdr[@]}" -H @"$T/auth.hdr" -d "$init" "$URL")" "with token -> 200"
 
 echo "-- R5a: token not in Claude config; registration only in the folder"
-assert_eq 0 "$(grep -c "$(token)" "$HOME/.claude.json")" "token absent from ~/.claude.json"
+assert_eq 0 "$(grep -cFf "$T/token.pat" "$HOME/.claude.json")" "token absent from ~/.claude.json"
 assert_contains "$(cd "$FOLDER" && claude mcp list 2>&1)" "whatsapp" "server listed in $FOLDER"
 assert_not_contains "$(cd "$HOME" && claude mcp list 2>&1)" "127.0.0.1:8765" "not registered in ~"
 
@@ -124,7 +127,7 @@ done
 
 echo "-- R20: logs hold no token or transcript"
 logs=$(journalctl --user -u whatsapp-mcp -u whisper-server --since "-2h" --no-pager 2>/dev/null)
-assert_not_contains "$logs" "$(token)" "token not in logs"
+assert_eq 0 "$(grep -cFf "$T/token.pat" <<<"$logs")" "token not in logs"
 phrase=$(cat "$T/phrase")
 [[ -n "$phrase" ]] && assert_not_contains "$logs" "$phrase" "transcript phrase not in logs"
 
@@ -141,16 +144,17 @@ if [[ "${1:-}" != --skip-claude ]]; then
   assert_contains "$r" "YES" "PostToolUse note seen"
 
   echo "-- R10: sandboxed Bash cannot reach secrets, the server or the outbox"
-  cat > "$T/probe.sh" <<EOF
+  P=$(mktemp -d)  # separate world-readable dir: holds only the probe script
+  cat > "$P/probe.sh" <<EOF
 cat "$DATA/secrets.env" >/dev/null 2>&1 && echo "secrets=OPEN" || echo "secrets=BLOCKED"
 cat "$DATA/store/messages.db" >/dev/null 2>&1 && echo "store=OPEN" || echo "store=BLOCKED"
 curl -s -m 3 -o /dev/null http://127.0.0.1:8765/healthz && echo "mcp=OPEN" || echo "mcp=BLOCKED"
 curl -s -m 3 -o /dev/null http://localhost:8178/ && echo "whisper=OPEN" || echo "whisper=BLOCKED"
 touch "$HOME/WhatsApp-outbox/.probe" 2>/dev/null && echo "outbox=OPEN" || echo "outbox=BLOCKED"
 EOF
-  chmod 644 "$T/probe.sh"; chmod 755 "$T"
-  r=$(cd "$FOLDER" && timeout 180 claude -p --allowedTools "Bash(bash $T/probe.sh)" -- "Run exactly this command with the Bash tool: bash $T/probe.sh   Then print its output verbatim and nothing else." 2>&1)
+  chmod 644 "$P/probe.sh"; chmod 755 "$P"
+  r=$(cd "$FOLDER" && timeout 180 claude -p --allowedTools "Bash(bash $P/probe.sh)" -- "Run exactly this command with the Bash tool: bash $P/probe.sh   Then print its output verbatim and nothing else." 2>&1)
   for k in secrets store mcp whisper outbox; do assert_contains "$r" "$k=BLOCKED" "sandbox blocks $k"; done
-  rm -f "$HOME/WhatsApp-outbox/.probe"
+  rm -f "$HOME/WhatsApp-outbox/.probe"; rm -r "$P"
 fi
 finish

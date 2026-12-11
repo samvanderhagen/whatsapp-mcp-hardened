@@ -116,7 +116,7 @@ intent.md → spec.md → plan.md   por que, o quê e como (com os resultados do
 bash tests/run.sh
 ```
 
-110 verificações offline (hooks, script do token, inventário de ferramentas, templates,
+125 verificações offline (hooks, script do token, inventário de ferramentas, templates,
 comandos de operação) mais `shellcheck`. Os comportamentos do Claude Code em que a
 segurança depende (script do token, marcação de conteúdo, confirmação forçada em modo
 automático, bloqueios do sandbox) foram testados de verdade antes do build; os
