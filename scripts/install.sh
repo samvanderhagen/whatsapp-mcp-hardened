@@ -5,6 +5,7 @@
 #   install.sh setup          build pinned upstream + whisper, create dirs/token,
 #                             install hooks/helper/units/settings, start whisper only
 #   install.sh register       register the MCP server in ~/WhatsApp-Claude (local scope)
+#   install.sh register-codex register the same server in ~/WhatsApp-Codex (project scope)
 #   install.sh init-dirs      create the data dir, outbox and token only
 #   install.sh fetch-model U S D  download U to D only if its sha256 is S
 #   install.sh build-upstream rebuild whatsapp-mcp at the UPSTREAM pin (keeps .prev)
@@ -14,6 +15,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="${WMCP_DATA:-$HOME/.local/share/whatsapp-mcp}"
 OUTBOX="${WMCP_OUTBOX:-$HOME/WhatsApp-outbox}"
 FOLDER="${WMCP_FOLDER:-$HOME/WhatsApp-Claude}"
+CODEX_FOLDER="${WMCP_CODEX_FOLDER:-$HOME/WhatsApp-Codex}"
 UNITS="$HOME/.config/systemd/user"
 # shellcheck source=/dev/null
 source "$REPO/UPSTREAM"
@@ -121,6 +123,15 @@ register() {
   log "registered in $FOLDER (open claude there once and accept the trust dialog)"
 }
 
+register_codex() {
+  if [[ ! -x "$DATA/bin/token-header" || ! -f "$DATA/hooks/post-untrusted.py" ]]; then
+    log "run scripts/install.sh setup before registering Codex"
+    exit 1
+  fi
+  python3 -I "$REPO/scripts/register_codex.py" "$REPO/templates" "$DATA" "$OUTBOX" "$CODEX_FOLDER"
+  log "registered in $CODEX_FOLDER (open codex there, trust the project, then review the hook with /hooks)"
+}
+
 case "${1:-}" in
   render) render "${2:?usage: install.sh render <dir>}" ;;
   build-upstream) build_upstream ;;
@@ -128,5 +139,6 @@ case "${1:-}" in
   fetch-model) fetch_model "${2:?url}" "${3:?sha256}" "${4:?dest}" ;;
   setup) setup ;;
   register) register ;;
-  *) sed -n '2,11p' "$0"; exit 2 ;;
+  register-codex) register_codex ;;
+  *) sed -n '2,12p' "$0"; exit 2 ;;
 esac
